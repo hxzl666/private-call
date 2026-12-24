@@ -53,7 +53,11 @@ android {
             )
         }
         debug {
-            signingConfig = signingConfigs.getByName("project")
+            // Project keystore is local-only; CI/fresh clones use the
+            // default debug key so assembleDebug works out of the box.
+            if (rootProject.file("keystore/private-call.keystore").exists()) {
+                signingConfig = signingConfigs.getByName("project")
+            }
         }
     }
     compileOptions {
