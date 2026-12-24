@@ -37,6 +37,11 @@ jobs:
       - run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
         working-directory: android
       - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: android-test-reports
+          path: android/app/build/reports/tests/
+      - uses: actions/upload-artifact@v4
         with:
           name: private-call-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
