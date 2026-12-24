@@ -71,8 +71,11 @@ class Turn:
         xip = bytes(b ^ m for b, m in zip(socket.inet_aton(ip), struct.pack(">I", MAGIC)))
         peer_attr = attr(0x0012, struct.pack(">BBH", 0, 1, xport) + xip)
         chan_attr = attr(0x000C, struct.pack(">HH", channel, 0))
-        typ, _, _ = self.request(0x0009, chan_attr + peer_attr)
-        assert typ == 0x0109, hex(typ)
+        typ, _, attrs = self.request(0x0009, chan_attr + peer_attr)
+        if typ != 0x0109:
+            err = attrs.get(0x0009, b"")
+            code = (err[2] & 0x07) * 100 + err[3] if len(err) >= 4 else -1
+            raise AssertionError(f"ChannelBind failed type={hex(typ)} code={code} reason={err[4:]!r}")
 
     def send_channel(self, channel, payload):
         self.sock.sendto(struct.pack(">HH", channel, len(payload)) + payload, self.server)
