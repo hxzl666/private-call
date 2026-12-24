@@ -483,7 +483,7 @@ class CallEngine(private val appContext: Context) {
             if (srv != null && room != null) {
                 // Re-POST first: a restarted server (random per-boot secret)
                 // rejects the old token; create-or-return recovers the room.
-                joinRoom(srv, room, reconnect = true)
+                joinRoom(srv, room, token = null, reconnect = true)
             } else {
                 joinWs(url)
             }
