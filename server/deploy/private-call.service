@@ -1,0 +1,22 @@
+[Unit]
+Description=private-call Axum signaling
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=private-call
+Group=private-call
+EnvironmentFile=/etc/private-call/private-call.env
+WorkingDirectory=/opt/private-call
+ExecStart=/opt/private-call/private-call-server
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/private-call
+
+[Install]
+WantedBy=multi-user.target

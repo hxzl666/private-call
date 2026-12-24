@@ -1,0 +1,59 @@
+# From the repo root:
+#   docker compose -f server/deploy/docker-compose.yml --profile https up -d --build
+# Required env: TURN_HOST TURN_REALM TURN_SHARED_SECRET (hex, >=32 chars)
+#                TURN_CERT_DIR (fullchain.pem+privkey.pem for TURN_HOST)
+#                PUBLIC_DOMAIN ACME_EMAIL (https profile)
+services:
+  signaling:
+    build:
+      context: ../..
+      dockerfile: server/Dockerfile
+    environment:
+      LISTEN: 0.0.0.0:8080
+      TURN_HOST: ${TURN_HOST:?set TURN_HOST}
+      TURN_UDP_PORT: ${TURN_UDP_PORT:-3478}
+      TURN_TCP_PORT: ${TURN_TCP_PORT:-0}
+      TURN_TLS_PORT: ${TURN_TLS_PORT:-5349}
+      TURN_REALM: ${TURN_REALM:?set TURN_REALM}
+      TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:?set TURN_SHARED_SECRET}
+      # Plaintext only on the compose-internal network; Caddy terminates TLS.
+      # Do not publish 8080 on the host.
+      ALLOW_INSECURE_DEV: "true"
+    expose: ["8080"]
+    restart: unless-stopped
+  coturn:
+    image: coturn/coturn:latest
+    network_mode: host
+    # coturn does not expand env vars in its config; render the template
+    # (secret must be hex/alphanumeric so sed substitution is safe).
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        sed -e "s|\$${TURN_REALM}|$$TURN_REALM|g"
+        -e "s|\$${TURN_SHARED_SECRET}|$$TURN_SHARED_SECRET|g"
+        /etc/coturn/turnserver.conf.tmpl > /tmp/turnserver.conf
+        && chmod 600 /tmp/turnserver.conf
+        && exec turnserver -c /tmp/turnserver.conf --log-file=stdout
+    environment:
+      TURN_REALM: ${TURN_REALM:?set TURN_REALM}
+      TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:?set TURN_SHARED_SECRET}
+    volumes:
+      - ./coturn.conf:/etc/coturn/turnserver.conf.tmpl:ro
+      - ${TURN_CERT_DIR:?set TURN_CERT_DIR}:/certs:ro
+    restart: unless-stopped
+  caddy:
+    image: caddy:2
+    profiles: ["https"]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:?set PUBLIC_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [signaling]
+    restart: unless-stopped
+volumes:
+  caddy_data:
+  caddy_config:

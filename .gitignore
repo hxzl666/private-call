@@ -1,0 +1,17 @@
+target/
+node_modules/
+dist/
+web/tsconfig.tsbuildinfo
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
+*.iml
+.idea/
+*.log
+.DS_Store
+*.keystore
+keystore.properties
+config.toml
+.env
+*.env

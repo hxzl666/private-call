@@ -1,0 +1,9 @@
+# Configuration is read from environment; keep credentials out of this file.
+listen = "127.0.0.1:8080"
+public_origins = [] # exact origins, e.g. ["https://call.example.invalid"]; empty disables cross-origin CORS
+allow_insecure_dev = false # plaintext only when explicitly true, local development only
+turn_ttl_seconds = 3600
+# TLS_CERT/TLS_KEY environment variables may be set together; or terminate TLS at Caddy.
+# Required environment variables: TURN_HOST, TURN_REALM, TURN_SHARED_SECRET (>=32 bytes).
+# Optional: TURN_UDP_PORT=3478, TURN_TLS_PORT=5349, TURN_TTL_SECONDS=3600,
+# LISTEN, PUBLIC_ORIGINS (comma-separated), ALLOW_INSECURE_DEV, TLS_CERT, TLS_KEY.

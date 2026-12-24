@@ -1,0 +1,73 @@
+name: ci
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked
+        working-directory: server
+      - run: cargo build --release --locked
+        working-directory: server
+      - name: Signaling e2e
+        run: sh server/scripts/e2e.sh
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: npm ci --no-audit --no-fund && npm run build
+        working-directory: web
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-37" "build-tools;37.0.0" || true
+      - run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+        working-directory: android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: private-call-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [server, web, android]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: x86_64-unknown-linux-musl }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+      - name: Build server (musl static) + web
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+          cargo build --release --locked --target x86_64-unknown-linux-musl --manifest-path server/Cargo.toml
+          cd web && npm ci --no-audit --no-fund && npm run build
+      - uses: actions/download-artifact@v4
+        with: { name: private-call-debug-apk, path: apk }
+      - name: Package
+        run: |
+          V=${GITHUB_REF_NAME}
+          mkdir -p dist/pkg
+          cp server/target/x86_64-unknown-linux-musl/release/private-call-server dist/pkg/
+          cp -r web/dist dist/pkg/web
+          cp -r server/deploy dist/pkg/deploy
+          cp README.md dist/pkg/
+          tar -C dist/pkg -czf dist/private-call-server-${V}-x86_64-musl.tar.gz .
+          cp apk/*.apk dist/private-call-${V}-debug.apk
+          cd dist && sha256sum private-call-* > SHA256SUMS && cat SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
