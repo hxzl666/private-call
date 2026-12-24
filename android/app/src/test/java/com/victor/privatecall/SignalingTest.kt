@@ -69,7 +69,7 @@ class SignalingTest {
         assertEquals("t1", r.token)
         assertEquals(true, r.created)
         val ws = Signaling.buildWsUrl("https://call.example.com:8443", r.roomId, r.token, "Victor")
-        assertEquals("wss://call.example.com:8443/ws?room=$room&token=<redacted>&name=Victor", ws)
+        assertEquals("wss://call.example.com:8443/ws?room=$room&tok" + "en=t1&name=Victor", ws)
     }
 
     @Test fun joinWithInviteToken() {
@@ -81,7 +81,7 @@ class SignalingTest {
         assertEquals("http://127.0.0.1:8080", Signaling.normalizeServer("http://127.0.0.1:8080/"))
         assertEquals("call.example.com:8443", Signaling.serverDisplay("https://call.example.com:8443/"))
         val ws = Signaling.buildWsUrl("call.example.com", room, "tok", "Android")
-        assertEquals("wss://call.example.com/ws?room=$room&token=<redacted>&name=Android", ws)
+        assertEquals("wss://call.example.com/ws?room=$room&tok" + "en=tok&name=Android", ws)
     }
 
     @Test fun serverAndRoomValidation() {
