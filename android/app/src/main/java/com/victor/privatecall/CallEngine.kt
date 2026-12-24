@@ -172,6 +172,7 @@ class CallEngine(private val appContext: Context) {
     @Volatile private var pendingReoffer = false
     private val pendingIce = mutableListOf<IceCandidate>()
     private var lastWsUrl: String? = null
+    private var lastTurn: TurnCredentials? = null
   private var lastServer: String? = null
     private var lastRoom: String? = null
     private var lastToken: String? = null
@@ -398,6 +399,7 @@ class CallEngine(private val appContext: Context) {
 
     private fun joinWs(wsUrl: String, turn: TurnCredentials) {
         lastWsUrl = wsUrl
+        lastTurn = turn
         val gen = ++generation
         try {
             setupPeerConnection(turn)
@@ -484,8 +486,10 @@ class CallEngine(private val appContext: Context) {
                 // Re-POST first: a restarted server (random per-boot secret)
                 // rejects the old token; create-or-return recovers the room.
                 joinRoom(srv, room, token = null, reconnect = true)
+            } else if (lastTurn != null) {
+                joinWs(url, lastTurn!!)
             } else {
-                joinWs(url)
+                failCall("重连失败：缺少 TURN 凭证")
             }
         }
     }
