@@ -1026,16 +1026,20 @@ class CallEngine(private val appContext: Context) {
                             "candidate-pair" -> {
                                 if (m["state"] == "succeeded" || m["nominated"] == true) {
                                     num("currentRoundTripTime")?.let { rttMs = it * 1000 }
-                                    val selected = m["selectedCandidatePairId"] as? String
-                                    selected?.let { id -> report.statsMap[id]?.let { pair ->
-                                        val localId = pair.members["localCandidateId"] as? String
-                                        val remoteId = pair.members["remoteCandidateId"] as? String
-                                        val localType = localId?.let { report.statsMap[it]?.members?.get("candidateType") as? String }
-                                        val remoteType = remoteId?.let { report.statsMap[it]?.members?.get("candidateType") as? String }
-                                        setState { st -> st.copy(relayCandidate = "${localType ?: "?"} ↔ ${remoteType ?: "?"}") }
-                                    } }
                                     availOut = num("availableOutgoingBitrate")
                                 }
+                            }
+                            // selectedCandidatePairId lives on the transport
+                            // stat, not on candidate-pair (W3C stats spec).
+                            "transport" -> {
+                                val selected = m["selectedCandidatePairId"] as? String
+                                selected?.let { id -> report.statsMap[id]?.let { pair ->
+                                    val localId = pair.members["localCandidateId"] as? String
+                                    val remoteId = pair.members["remoteCandidateId"] as? String
+                                    val localType = localId?.let { report.statsMap[it]?.members?.get("candidateType") as? String }
+                                    val remoteType = remoteId?.let { report.statsMap[it]?.members?.get("candidateType") as? String }
+                                    setState { st -> st.copy(relayCandidate = "${localType ?: "?"} ↔ ${remoteType ?: "?"}") }
+                                } }
                             }
                             "inbound-rtp" -> {
                                 num("jitter")?.let { j ->

@@ -14,6 +14,8 @@ jobs:
         working-directory: server
       - run: cargo build --release --locked
         working-directory: server
+      - name: Coturn render regression
+        run: sh server/scripts/test_render_coturn.sh
       - name: Signaling e2e
         run: sh server/scripts/e2e.sh
   web:
