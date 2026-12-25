@@ -591,9 +591,6 @@ class CallEngine(private val appContext: Context) {
             screenTransceiver?.sender?.setTrack(phTrack, false)
             applySenderParams(screenTransceiver?.sender, SCREEN_BPS0, SCREEN_FPS)
             preferH264(screenTransceiver)
-            videoMids.clear()
-            camTransceiver?.mid?.let(videoMids::add)
-            screenTransceiver?.mid?.let(videoMids::add)
         }
 
         CallSession.localCamTrack.value = camTrack
@@ -692,13 +689,11 @@ class CallEngine(private val appContext: Context) {
             when (slot) {
                 0 -> audioTransceiver = transceiver
                 1 -> {
-                    videoMids.add(mid)
                     camTransceiver = transceiver
                     applySenderParams(transceiver.sender, CAM_BPS, 30)
                     preferH264(transceiver)
                 }
                 2 -> {
-                    videoMids.add(mid)
                     screenTransceiver = transceiver
                     applySenderParams(transceiver.sender, SCREEN_BPS0, SCREEN_FPS)
                     preferH264(transceiver)
