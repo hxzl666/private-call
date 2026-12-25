@@ -15,11 +15,13 @@
 3. 根目录运行 `docker compose -f server/deploy/docker-compose.yml --profile https up -d` 前设置 TURN_HOST、TURN_REALM、TURN_SHARED_SECRET、TURN_CERT_DIR、PUBLIC_DOMAIN、ACME_EMAIL。域名需指向 VPS；TURN 域名不可经普通 HTTP CDN 代理。
 4. 本地仅限 localhost 测试时显式设置 ALLOW_INSECURE_DEV=true；服务启动会警告。生产必须通过 HTTPS/WSS。
 
-端口 / 防火墙
+- `PRIVATE_DOMAIN:443/房间号` 不是有效连接地址。请打开 Web 页面（默认 HTTPS/WSS 443），再输入/分享房间号与邀请 token；Android 中填写信令服务器域名或 IP:端口，并单独输入房间号与 token。
 
+端口 / 防火墙
 - 443/TCP：Caddy HTTPS/WSS（或自定义 Axum TLS 端口）。
 - 3478/UDP：TURN/UDP；可选 3478/TCP TURN/TCP。
 - 5349/TCP：TURN/TLS（证书需要匹配 TURN 主机名）。
+- 部署在 NAT 后须设置 coturn `TURN_EXTERNAL_IP`（公网地址；多网卡/NAT 按 coturn `external-ip` 格式设置），否则 relay 候选可能不可达；公网直连宿主机才可留空。
 - 49152–65535/UDP：coturn Relay 分配端口段；需在主机防火墙和云安全组同时开放。
 - Axum 容器内部8080不应直接暴露公网。实际端口和 Relay 范围以部署配置为准。
 
@@ -32,9 +34,10 @@
 验证与未验项
 
 - `cd server && cargo test`、`cd web && npm ci && npm run build`、`cd android && ./gradlew :app:testDebugUnitTest :app:assembleDebug`。
+- CI APK 仅为 debug variant 的测试/试用构建，不是正式签名 release；发布包名显式带 `debug`，不得用于生产分发。
 - 信令 E2E：`sh server/scripts/e2e.sh`（建房/邀请加入/拒绝无 token 与错 token/TURN 凭证 HMAC/双 WS offer-answer-ice-state 转发/第三人拒绝）。
 - TURN 中继 E2E：起 coturn 后 `python3 server/scripts/turn_e2e.py <host> <port> <username> <credential> <realm>`，双分配 + ChannelBind + 双向 ChannelData。
-- CI（.github/workflows/ci.yml）跑 server/web/android；打 v* tag 云构建 musl 静态服务端包 + web + debug APK 并发 release。
+- CI（.github/workflows/ci.yml）跑 server/web/android；v* release 的 APK 明确标为 debug/unsigned/not-for-production，不是正式签名包。
 - 本轮未声称真机、VPS、公网防火墙、证书续期、媒体音视频质量已验证。
 - Android 产品层蓝牙/听筒路由、CallStyle/Telecom、来电链、PiP 与网络切换恢复未实施；需真机测量。
 - 不保证已适配所有浏览器/Android WebRTC SDK；更新依赖后应完成 Android↔Web 真机矩阵测试。

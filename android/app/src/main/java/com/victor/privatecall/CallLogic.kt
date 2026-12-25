@@ -91,6 +91,32 @@ object CallLogic {
         else -> RemoteSlot.UNKNOWN
     }
 
+    /** Parse offer sections retaining their mids and offerer-assigned slot order. */
+    data class OfferMline(val mid: String?, val kind: String, val videoIndex: Int)
+
+    fun parseOfferMlines(sdp: String): List<OfferMline> {
+        var videoIndex = 0
+        var current: OfferMline? = null
+        val result = mutableListOf<OfferMline>()
+        for (line in sdp.lineSequence()) {
+            if (line.startsWith("m=")) {
+                val kind = line.drop(2).substringBefore(' ')
+                current = OfferMline(null, kind, if (kind == "video") videoIndex++ else -1)
+                result += current
+            } else if (current != null && line.startsWith("a=mid:")) {
+                current = current.copy(mid = line.substringAfter(':').trim())
+                result[result.lastIndex] = current
+            }
+        }
+        return result
+    }
+
+    fun shouldEnterInCall(connected: Boolean): Boolean = connected
+
+    fun filterRelayCandidates(sdp: String): String = sdp.lineSequence()
+        .filter { !it.startsWith("a=candidate:") || Regex("\\btyp relay(?:\\s|$)", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+        .joinToString("\r\n")
+
     /** Reconnect backoff (P3-18): 1s,2s,4s,8s,15s cap; null = give up. */
     fun reconnectDelayMs(attempt: Int, maxAttempts: Int = 5): Long? {
         if (attempt < 1 || attempt > maxAttempts) return null

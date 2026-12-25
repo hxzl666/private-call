@@ -22,6 +22,7 @@ import {
 import {
   ORDER, EMPTY_STATS, placeholderVideoTrack, silentAudioTrack, preferH264,
   minimisePlayout, applySenderProfile, adaptProfiles, readStats,
+  filterRelayCandidates, bindOfferTracks,
   CAMERA_START, SCREEN_START, type Stats, type PrevCounters, type TrackKind,
 } from './rtc';
 
@@ -122,6 +123,7 @@ export default function App() {
   const iceQueueRef = useRef<RTCIceCandidateInit[]>([]);
   const intentionalRef = useRef(false);
   const fatalRef = useRef(false); // terminal error: never auto-reconnect (P2-7)
+  const offererRef = useRef(false);
   const attemptsRef = useRef(0);
   const reconnectTimerRef = useRef<number | undefined>(undefined);
   const stateRef = useRef({ mic: true, cam: true, screen: false });
@@ -226,6 +228,7 @@ export default function App() {
     if (gen !== connectGenRef.current) return; // hung up / superseded meanwhile
     teardownPeer();
     intentionalRef.current = false;
+    if (roomRef.current === null) offererRef.current = info.created;
     roomRef.current = info; setRoom(info);
     setConn(attemptsRef.current > 0 ? 'reconnecting' : 'connecting');
     setPeers([]); setStats(EMPTY_STATS);
@@ -241,20 +244,23 @@ export default function App() {
       camera: local.camera,
       screen: local.screen ?? local.placeholder,
     };
-    for (const kind of ORDER) {
-      const t = pc.addTransceiver(tracks[kind], {
-        direction: 'sendrecv',
-        streams: [new MediaStream([tracks[kind]])],
-      });
-      sendersRef.current[kind] = t.sender;
-      if (kind !== 'audio') preferH264(t);
+    if (info.created) {
+      for (const kind of ORDER) {
+        const t = pc.addTransceiver(tracks[kind], {
+          direction: 'sendrecv',
+          streams: [new MediaStream([tracks[kind]])],
+        });
+        sendersRef.current[kind] = t.sender;
+        if (kind !== 'audio') preferH264(t);
+      }
+      void applySenderProfile(sendersRef.current.camera!, 'camera', CAMERA_START);
+      void applySenderProfile(sendersRef.current.screen!, 'screen', SCREEN_START);
     }
-    void applySenderProfile(sendersRef.current.camera!, 'camera', CAMERA_START);
-    void applySenderProfile(sendersRef.current.screen!, 'screen', SCREEN_START);
 
     pc.ontrack = (e) => {
       const idx = pc.getTransceivers().indexOf(e.transceiver);
-      const kind: TrackKind = ORDER[idx] ?? (e.track.kind === 'audio' ? 'audio' : 'camera');
+      const midKind = e.transceiver.mid === null ? undefined : ORDER[idx];
+      const kind: TrackKind = midKind ?? (e.track.kind === 'audio' ? 'audio' : 'camera');
       remoteRef.current[kind] = new MediaStream([e.track]);
       minimisePlayout(e.receiver);
       if (kind === 'camera' && !e.track.muted) remoteCamSeenRef.current = true;
@@ -267,7 +273,9 @@ export default function App() {
       setRemoteTick((t) => t + 1);
     };
     pc.onicecandidate = (e) => {
-      if (e.candidate) send({ type: 'ice', candidate: e.candidate.toJSON() });
+      if (e.candidate && / typ relay( |$)/.test(e.candidate.candidate)) {
+        send({ type: 'ice', candidate: e.candidate.toJSON() });
+      }
     };
     pc.onconnectionstatechange = () => {
       if (pcRef.current !== pc || fatalRef.current) return;
@@ -286,14 +294,14 @@ export default function App() {
     wsRef.current = ws;
     let wsOpened = false;
     let pendingReoffer = false;
-    let shouldOffer = false; // existing peer offers on peer-joined
+    let shouldOffer = offererRef.current; // fixed offerer role survives reconnects
 
     // One offer path for join + peer-joined renegotiation (P2-2). Wire SDP is
     // slot-labelled (P2-3); rtcp-fb nack/pli lines are otherwise untouched.
     const sendOffer = async (): Promise<void> => {
       const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      const sdp = pc.localDescription?.sdp ?? offer.sdp ?? '';
+      await pc.setLocalDescription({ type: 'offer', sdp: filterRelayCandidates(offer.sdp ?? '') });
+      const sdp = filterRelayCandidates(pc.localDescription?.sdp ?? offer.sdp ?? '');
       send({ type: 'offer', sdp });
     };
     const reoffer = async (): Promise<void> => {
@@ -319,17 +327,18 @@ export default function App() {
       try {
         switch (msg.type) {
           case 'offer': {
-            const sdp = String(msg.sdp ?? '');
+            const sdp = filterRelayCandidates(String(msg.sdp ?? ''));
             await pc.setRemoteDescription({ type: 'offer', sdp });
+            sendersRef.current = await bindOfferTracks(pc, sdp, tracks);
             for (const c of iceQueueRef.current.splice(0)) await pc.addIceCandidate(c).catch(() => undefined);
             const answer = await pc.createAnswer();
-            await pc.setLocalDescription(answer);
-            send({ type: 'answer', sdp: pc.localDescription?.sdp ?? answer.sdp ?? '' });
+            await pc.setLocalDescription({ type: 'answer', sdp: filterRelayCandidates(answer.sdp ?? '') });
+            send({ type: 'answer', sdp: filterRelayCandidates(pc.localDescription?.sdp ?? answer.sdp ?? '') });
             break;
           }
           case 'answer': {
             const raw = msg.sdp as string | { sdp?: string } | undefined;
-            const sdp = typeof raw === 'string' ? raw : (raw?.sdp ?? '');
+            const sdp = filterRelayCandidates(typeof raw === 'string' ? raw : (raw?.sdp ?? ''));
             await pc.setRemoteDescription({ type: 'answer', sdp });
             for (const c of iceQueueRef.current.splice(0)) {
               await pc.addIceCandidate(c).catch(() => undefined);
@@ -365,9 +374,8 @@ export default function App() {
             // attaches the new peer's tracks to our senders; without it
             // media is one-way. One state push so the joiner sees our
             // mic/cam/screen (one-shot, peers handler does not echo).
-            shouldOffer = true;
             sendState();
-            await reoffer();
+            if (offererRef.current) { shouldOffer = true; await reoffer(); }
             break;
           }
           case 'state': {

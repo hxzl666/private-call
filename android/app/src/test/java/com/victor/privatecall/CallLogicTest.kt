@@ -77,6 +77,27 @@ class CallLogicTest {
         assertEquals(CallLogic.RemoteSlot.UNKNOWN, CallLogic.classifyRemote(-1, "video"))
     }
 
+    @Test fun sdpCandidateFilterAndMlineParser() {
+        val sdp = """v=0
+m=audio 9 UDP/TLS/RTP/SAVPF 111
+a=mid:mic
+m=video 9 UDP/TLS/RTP/SAVPF 96
+a=mid:cam
+a=candidate:1 1 udp 1 10.0.0.1 5000 typ host
+a=candidate:2 1 udp 1 192.0.2.1 6000 typ relay"""
+        val filtered = CallLogic.filterRelayCandidates(sdp)
+        org.junit.Assert.assertFalse(filtered.contains("typ host"))
+        org.junit.Assert.assertTrue(filtered.contains("typ relay"))
+        val mlines = CallLogic.parseOfferMlines(sdp)
+        assertEquals(listOf("mic", "cam"), mlines.map { it.mid })
+        assertEquals(listOf("audio", "video"), mlines.map { it.kind })
+    }
+
+    @Test fun connectedPeerEntersCallOnlyAfterConnection() {
+        assertEquals(false, CallLogic.shouldEnterInCall(false))
+        assertEquals(true, CallLogic.shouldEnterInCall(true))
+    }
+
     @Test fun reconnectBackoffCapsAndStops() {
         assertEquals(1000L, CallLogic.reconnectDelayMs(1))
         assertEquals(2000L, CallLogic.reconnectDelayMs(2))

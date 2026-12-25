@@ -7,6 +7,37 @@ export type TrackKind = 'audio' | 'camera' | 'screen';
 // are distinguished by transceiver index (mid order), stream id as fallback.
 export const ORDER: TrackKind[] = ['audio', 'camera', 'screen'];
 
+/** Keep relay candidates in SDP as well as trickled signaling candidates. */
+export function filterRelayCandidates(sdp: string): string {
+  return sdp.split(/\r?\n/)
+    .filter((line) => !line.startsWith('a=candidate:') || / typ relay(?:\s|$)/i.test(line))
+    .join('\r\n');
+}
+
+/** Bind an answerer's already-negotiated remote m-lines to its local tracks. */
+export async function bindOfferTracks(
+  pc: RTCPeerConnection, sdp: string, tracks: Record<TrackKind, MediaStreamTrack>,
+): Promise<Partial<Record<TrackKind, RTCRtpSender>>> {
+  const sections: Array<{ mid: string | null; kind: string }> = [];
+  let current: { mid: string | null; kind: string } | null = null;
+  for (const line of sdp.split(/\r?\n/)) {
+    if (line.startsWith('m=')) {
+      current = { mid: null, kind: line.slice(2).split(/\s+/, 1)[0] };
+      sections.push(current);
+    } else if (current && line.startsWith('a=mid:')) current.mid = line.slice(6).trim();
+  }
+  const senders: Partial<Record<TrackKind, RTCRtpSender>> = {};
+  let videoIndex = 0;
+  for (const section of sections) {
+    const kind: TrackKind | null = section.kind === 'audio' ? 'audio'
+      : section.kind === 'video' ? (videoIndex++ === 0 ? 'camera' : 'screen') : null;
+    if (!kind || section.mid === null) continue;
+    const transceiver = pc.getTransceivers().find((t) => t.mid === section.mid);
+    if (transceiver) { await transceiver.sender.replaceTrack(tracks[kind]); senders[kind] = transceiver.sender; }
+  }
+  return senders;
+}
+
 export interface Stats {
   rttMs: number | null;
   jitterMs: number | null;

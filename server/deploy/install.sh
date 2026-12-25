@@ -34,7 +34,7 @@ systemctl daemon-reload
 echo 'Installed. Next:'
 echo ' 1. Put TLS in front of 127.0.0.1:8080 (Caddyfile sample) or set TLS_CERT/TLS_KEY.'
 echo ' 2. Point coturn cert/pkey in /etc/private-call/turnserver.conf at TURN_HOST certs;'
-echo '    set external-ip if behind 1:1 NAT. Run: turnserver -c /etc/private-call/turnserver.conf'
 echo '    under your own unit/supervisor (distro coturn unit uses /etc/turnserver.conf).'
+echo '    Set TURN_EXTERNAL_IP in the coturn config when behind NAT.'
 echo ' 3. Open firewall: 443/tcp, 3478/udp(+tcp), 5349/tcp, 49152-65535/udp.'
 echo ' 4. systemctl enable --now private-call'

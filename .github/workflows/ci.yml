@@ -43,7 +43,7 @@ jobs:
           path: android/app/build/reports/tests/
       - uses: actions/upload-artifact@v4
         with:
-          name: private-call-debug-apk
+          name: private-call-android-debug-unsigned-not-for-production
           path: android/app/build/outputs/apk/debug/*.apk
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -62,7 +62,7 @@ jobs:
           cargo build --release --locked --target x86_64-unknown-linux-musl --manifest-path server/Cargo.toml
           cd web && npm ci --no-audit --no-fund && npm run build
       - uses: actions/download-artifact@v4
-        with: { name: private-call-debug-apk, path: apk }
+        with: { name: private-call-android-debug-unsigned-not-for-production, path: apk }
       - name: Package
         run: |
           V=${GITHUB_REF_NAME}
@@ -72,7 +72,7 @@ jobs:
           cp -r server/deploy dist/pkg/deploy
           cp README.md dist/pkg/
           tar -C dist/pkg -czf dist/private-call-server-${V}-x86_64-musl.tar.gz .
-          cp apk/*.apk dist/private-call-${V}-debug.apk
+          cp apk/*.apk dist/private-call-${V}-debug-unsigned-not-for-production.apk
           cd dist && sha256sum private-call-* > SHA256SUMS && cat SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:

@@ -1,6 +1,7 @@
 # From the repo root:
 #   docker compose -f server/deploy/docker-compose.yml --profile https up -d --build
 # Required env: TURN_HOST TURN_REALM TURN_SHARED_SECRET (hex, >=32 chars)
+#                TURN_EXTERNAL_IP when coturn is behind NAT
 #                TURN_CERT_DIR (fullchain.pem+privkey.pem for TURN_HOST)
 #                PUBLIC_DOMAIN ACME_EMAIL (https profile)
 services:
@@ -31,12 +32,14 @@ services:
       - >-
         sed -e "s|\$${TURN_REALM}|$$TURN_REALM|g"
         -e "s|\$${TURN_SHARED_SECRET}|$$TURN_SHARED_SECRET|g"
-        /etc/coturn/turnserver.conf.tmpl > /tmp/turnserver.conf
+        -e "s|\$${TURN_EXTERNAL_IP}|$$TURN_EXTERNAL_IP|g"
+        -e "/^external-ip=$/d" /etc/coturn/turnserver.conf.tmpl > /tmp/turnserver.conf
         && chmod 600 /tmp/turnserver.conf
         && exec turnserver -c /tmp/turnserver.conf --log-file=stdout
     environment:
       TURN_REALM: ${TURN_REALM:?set TURN_REALM}
       TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:?set TURN_SHARED_SECRET}
+      TURN_EXTERNAL_IP: ${TURN_EXTERNAL_IP:-}
     volumes:
       - ./coturn.conf:/etc/coturn/turnserver.conf.tmpl:ro
       - ${TURN_CERT_DIR:?set TURN_CERT_DIR}:/certs:ro

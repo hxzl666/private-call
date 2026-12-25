@@ -237,11 +237,25 @@ fn rate(state: &AppState, bucket: &str, key: &str, limit: usize) -> bool {
 fn authorized(room: &Room, token: &str) -> bool {
     eq(&room.token, token)
 }
-fn origin_ok(state: &AppState, headers: &HeaderMap) -> bool {
-    match headers.get(header::ORIGIN).and_then(|x| x.to_str().ok()) {
-        None => true,
-        Some(o) => state.settings.origins.iter().any(|x| x == o),
+fn origin_matches_host(origin: &str, host: &str) -> bool {
+    let Some((scheme, authority)) = origin.split_once("://") else { return false };
+    if !matches!(scheme, "http" | "https") || authority.is_empty() || authority.contains('/') {
+        return false;
     }
+    let Ok(origin_authority) = authority.parse::<axum::http::uri::Authority>() else { return false };
+    let Ok(host_authority) = host.parse::<axum::http::uri::Authority>() else { return false };
+    let default_port = if scheme == "https" { 443 } else { 80 };
+    origin_authority.host().eq_ignore_ascii_case(host_authority.host())
+        && origin_authority.port_u16().unwrap_or(default_port)
+            == host_authority.port_u16().unwrap_or(default_port)
+}
+fn origin_ok(state: &AppState, headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN).and_then(|x| x.to_str().ok()) else {
+        return true;
+    };
+    state.settings.origins.iter().any(|allowed| allowed == origin)
+        || headers.get(header::HOST).and_then(|x| x.to_str().ok())
+            .is_some_and(|host| origin_matches_host(origin, host))
 }
 fn error(status: StatusCode, text: &str) -> Response {
     (status, Json(serde_json::json!({"error": text}))).into_response()
@@ -608,6 +622,22 @@ mod tests {
             rooms: Arc::new(Mutex::new(HashMap::new())),
             rates: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    #[test]
+    fn same_origin_and_no_origin_allowed_but_cross_origin_needs_allowlist() {
+        let state = test_state();
+        let mut headers = HeaderMap::new();
+        assert!(origin_ok(&state, &headers));
+        headers.insert(header::HOST, HeaderValue::from_static("call.example:443"));
+        headers.insert(header::ORIGIN, HeaderValue::from_static("https://call.example"));
+        assert!(origin_ok(&state, &headers));
+        headers.insert(header::ORIGIN, HeaderValue::from_static("https://evil.example"));
+        assert!(!origin_ok(&state, &headers));
+        headers.insert(header::ORIGIN, HeaderValue::from_static("https://allowed.example"));
+        let mut allowed_state = state;
+        allowed_state.settings.origins.push("https://allowed.example".into());
+        assert!(origin_ok(&allowed_state, &headers));
     }
 
     #[test]

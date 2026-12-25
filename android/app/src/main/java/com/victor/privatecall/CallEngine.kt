@@ -173,10 +173,11 @@ class CallEngine(private val appContext: Context) {
     private val pendingIce = mutableListOf<IceCandidate>()
     private var lastWsUrl: String? = null
     private var lastTurn: TurnCredentials? = null
-  private var lastServer: String? = null
+    private var lastServer: String? = null
     private var lastRoom: String? = null
     private var lastToken: String? = null
     private var roomCreator = false
+    private var isOfferer = false
     private var joinGeneration = 0
     private var intentionalClose = false
     private var fatalError = false
@@ -243,7 +244,9 @@ class CallEngine(private val appContext: Context) {
                 }
                 scope.launch {
                     if (joinGen != joinGeneration || intentionalClose) return@launch
-                    lastToken = created.token; roomCreator = created.created
+                    lastToken = created.token
+                    roomCreator = created.created
+                    if (!reconnect) isOfferer = created.created
                     setState { it.copy(roomId = created.roomId, inviteToken = created.token) }
                     joinWs(Signaling.buildWsUrl(baseUrl, created.roomId, created.token, "Android"), turn)
                 }
@@ -541,7 +544,8 @@ class CallEngine(private val appContext: Context) {
             ?: throw IllegalStateException("createPeerConnection failed")
         pc = peer
 
-        // --- mic (mid 0) ---
+        // Create local media tracks for either role; only the designated
+        // offerer creates transceivers. Answerers bind these tracks by remote mid.
         val aSource = f.createAudioSource(MediaConstraints().apply {
             mandatory.add(MediaConstraints.KeyValuePair("googEchoCancellation", "true"))
             mandatory.add(MediaConstraints.KeyValuePair("googNoiseSuppression", "true"))
@@ -552,41 +556,45 @@ class CallEngine(private val appContext: Context) {
         val aTrack = f.createAudioTrack("mic0", aSource)
         aTrack.setEnabled(CallSession.state.value.mic && micGranted)
         audioTrack = aTrack
-        audioTransceiver = peer.addTransceiver(
-            MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO,
-            RtpTransceiver.RtpTransceiverInit(
-                RtpTransceiver.RtpTransceiverDirection.SEND_RECV, listOf("audio-stream")
-            )
-        )
-        audioTransceiver?.sender?.setTrack(aTrack, false)
 
-        // --- camera (mid 1; "cam" hint in track+stream id, P2-3) ---
         setupCamera(f, camGranted)
-        camTransceiver = peer.addTransceiver(
-            MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
-            RtpTransceiver.RtpTransceiverInit(
-                RtpTransceiver.RtpTransceiverDirection.SEND_RECV, listOf("cam-stream")
-            )
-        )
-        camTransceiver?.sender?.setTrack(camTrack, false)
-        applySenderParams(camTransceiver?.sender, CAM_BPS, 30)
-        preferH264(camTransceiver)
 
-        // --- screen (mid 2; placeholder track from the first offer, P1-4) ---
         val phSource = f.createVideoSource(true)
         val phTrack = f.createVideoTrack("screen0", phSource)
-        phTrack.setEnabled(false) // no capturer feeds it: negotiated but silent
+        phTrack.setEnabled(false)
         screenPlaceholderSource = phSource
         screenPlaceholderTrack = phTrack
-        screenTransceiver = peer.addTransceiver(
-            MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
-            RtpTransceiver.RtpTransceiverInit(
-                RtpTransceiver.RtpTransceiverDirection.SEND_RECV, listOf("screen-stream")
+
+        if (isOfferer) {
+            audioTransceiver = peer.addTransceiver(
+                MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO,
+                RtpTransceiver.RtpTransceiverInit(
+                    RtpTransceiver.RtpTransceiverDirection.SEND_RECV, listOf("audio-stream")
+                )
             )
-        )
-        screenTransceiver?.sender?.setTrack(phTrack, false)
-        applySenderParams(screenTransceiver?.sender, SCREEN_BPS0, SCREEN_FPS)
-        preferH264(screenTransceiver)
+            audioTransceiver?.sender?.setTrack(aTrack, false)
+            camTransceiver = peer.addTransceiver(
+                MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
+                RtpTransceiver.RtpTransceiverInit(
+                    RtpTransceiver.RtpTransceiverDirection.SEND_RECV, listOf("cam-stream")
+                )
+            )
+            camTransceiver?.sender?.setTrack(camTrack, false)
+            applySenderParams(camTransceiver?.sender, CAM_BPS, 30)
+            preferH264(camTransceiver)
+            screenTransceiver = peer.addTransceiver(
+                MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
+                RtpTransceiver.RtpTransceiverInit(
+                    RtpTransceiver.RtpTransceiverDirection.SEND_RECV, listOf("screen-stream")
+                )
+            )
+            screenTransceiver?.sender?.setTrack(phTrack, false)
+            applySenderParams(screenTransceiver?.sender, SCREEN_BPS0, SCREEN_FPS)
+            preferH264(screenTransceiver)
+            videoMids.clear()
+            camTransceiver?.mid?.let(videoMids::add)
+            screenTransceiver?.mid?.let(videoMids::add)
+        }
 
         CallSession.localCamTrack.value = camTrack
     }
@@ -664,7 +672,43 @@ class CallEngine(private val appContext: Context) {
         camTrack = track
     }
 
+    private fun bindOfferTransceivers(peer: PeerConnection, mlines: List<CallLogic.OfferMline>) {
+        for (line in mlines) {
+            val mid = line.mid ?: continue
+            val transceiver = peer.transceivers.firstOrNull { it.mid == mid } ?: continue
+            val slot = when (line.kind) {
+                "audio" -> 0
+                "video" -> line.videoIndex + 1
+                else -> -1
+            }
+            val track = when (slot) {
+                0 -> audioTrack
+                1 -> camTrack
+                2 -> screenPlaceholderTrack
+                else -> null
+            } ?: continue
+            val ok = transceiver.sender.setTrack(track, false)
+            if (!ok) Log.w(TAG, "bind remote mid $mid failed")
+            when (slot) {
+                0 -> audioTransceiver = transceiver
+                1 -> {
+                    videoMids.add(mid)
+                    camTransceiver = transceiver
+                    applySenderParams(transceiver.sender, CAM_BPS, 30)
+                    preferH264(transceiver)
+                }
+                2 -> {
+                    videoMids.add(mid)
+                    screenTransceiver = transceiver
+                    applySenderParams(transceiver.sender, SCREEN_BPS0, SCREEN_FPS)
+                    preferH264(transceiver)
+                }
+            }
+        }
+    }
+
     private fun createOffer(renegotiation: Boolean) {
+        if (!isOfferer) return
         val peer = pc ?: return
         if (offering) {
             pendingReoffer = true
@@ -679,14 +723,13 @@ class CallEngine(private val appContext: Context) {
         offering = true
         peer.createOffer(object : SdpObserver {
             override fun onCreateSuccess(desc: SessionDescription) {
+                val localSdp = CallLogic.filterRelayCandidates(desc.description)
                 peer.setLocalDescription(object : SdpObserver {
                     override fun onSetSuccess() {
                         offering = false
                         val sent = try {
-                            ws?.send(Signaling.offerMsg(desc.description)) ?: false
-                        } catch (_: Exception) {
-                            false
-                        }
+                            ws?.send(Signaling.offerMsg(localSdp)) ?: false
+                        } catch (_: Exception) { false }
                         if (!sent) {
                             scheduleReconnectOrFail("信令发送失败")
                             return
@@ -703,7 +746,7 @@ class CallEngine(private val appContext: Context) {
                     }
                     override fun onCreateSuccess(d: SessionDescription) {}
                     override fun onCreateFailure(error: String) {}
-                }, desc)
+                }, SessionDescription(SessionDescription.Type.OFFER, localSdp))
             }
             override fun onCreateFailure(error: String) {
                 offering = false
@@ -733,8 +776,11 @@ class CallEngine(private val appContext: Context) {
         when (msg) {
             is ServerMsg.Offer -> {
                 val peer = pc ?: return
+                val offerSdp = CallLogic.filterRelayCandidates(msg.sdp)
                 peer.setRemoteDescription(object : SdpObserver {
                     override fun onSetSuccess() {
+                        val sections = CallLogic.parseOfferMlines(offerSdp)
+                        bindOfferTransceivers(peer, sections)
                         scope.launch {
                             remoteDescSet = true
                             val queued = pendingIce.toList()
@@ -743,12 +789,15 @@ class CallEngine(private val appContext: Context) {
                         }
                         peer.createAnswer(object : SdpObserver {
                             override fun onCreateSuccess(desc: SessionDescription) {
+                                val localSdp = CallLogic.filterRelayCandidates(desc.description)
                                 peer.setLocalDescription(object : SdpObserver {
-                                    override fun onSetSuccess() { ws?.send(Signaling.answerMsg(desc.description)) }
+                                    override fun onSetSuccess() {
+                                        ws?.send(Signaling.answerMsg(localSdp))
+                                    }
                                     override fun onSetFailure(error: String) { failCall("setLocalDescription 失败: $error") }
                                     override fun onCreateSuccess(d: SessionDescription) {}
                                     override fun onCreateFailure(error: String) {}
-                                }, desc)
+                                }, SessionDescription(SessionDescription.Type.ANSWER, localSdp))
                             }
                             override fun onCreateFailure(error: String) { failCall("createAnswer 失败: $error") }
                             override fun onSetSuccess() {}
@@ -758,9 +807,10 @@ class CallEngine(private val appContext: Context) {
                     override fun onSetFailure(error: String) { failCall("setRemoteDescription 失败: $error") }
                     override fun onCreateSuccess(d: SessionDescription) {}
                     override fun onCreateFailure(error: String) {}
-                }, SessionDescription(SessionDescription.Type.OFFER, msg.sdp))
+                }, SessionDescription(SessionDescription.Type.OFFER, offerSdp))
             }
             is ServerMsg.Answer -> {
+                val answerSdp = CallLogic.filterRelayCandidates(msg.sdp)
                 pc?.setRemoteDescription(object : SdpObserver {
                     override fun onSetSuccess() {
                         scope.launch {
@@ -781,7 +831,7 @@ class CallEngine(private val appContext: Context) {
                     }
                     override fun onCreateSuccess(d: SessionDescription) {}
                     override fun onCreateFailure(error: String) {}
-                }, SessionDescription(SessionDescription.Type.ANSWER, msg.sdp))
+                }, SessionDescription(SessionDescription.Type.ANSWER, answerSdp))
             }
             is ServerMsg.Ice -> {
                 // Relay-only both ways: drop non-relay remote candidates.
@@ -800,7 +850,7 @@ class CallEngine(private val appContext: Context) {
                     )
                 }
                 sendState()
-                maybeReoffer()
+                if (isOfferer) maybeReoffer()
             }
             is ServerMsg.PeerLeft -> {
                 setState { st ->
@@ -829,6 +879,7 @@ class CallEngine(private val appContext: Context) {
 
     private val pcObserver = object : PeerConnection.Observer {
         override fun onIceCandidate(candidate: IceCandidate) {
+            if (!candidate.sdp.contains(" typ relay")) return
             try {
                 ws?.send(Signaling.iceMsg(candidate.sdp, candidate.sdpMid, candidate.sdpMLineIndex))
             } catch (_: Exception) {
@@ -843,7 +894,14 @@ class CallEngine(private val appContext: Context) {
                     PeerConnection.IceConnectionState.COMPLETED -> {
                         reconnectAttempts = 0
                         iceDisconnectJob?.cancel(); iceDisconnectJob = null
-                        setState { it.copy(status = "通话中") }
+                        val connected = CallLogic.shouldEnterInCall(true)
+                        setState {
+                            it.copy(
+                                phase = if (connected) Phase.InCall else it.phase,
+                                status = "通话中",
+                            )
+                        }
+                        startStatsLoop()
                     }
                     PeerConnection.IceConnectionState.FAILED ->
                         scheduleReconnectOrFail("ICE 失败（中继不可达？检查服务器 UDP 端口）")
@@ -866,7 +924,20 @@ class CallEngine(private val appContext: Context) {
         override fun onIceConnectionReceivingChange(receiving: Boolean) {}
         override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {}
         override fun onSignalingChange(state: PeerConnection.SignalingState) {}
-        override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {}
+        override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
+            if (state == PeerConnection.PeerConnectionState.CONNECTED) {
+                scope.launch {
+                    setState {
+                        it.copy(
+                            phase = if (CallLogic.shouldEnterInCall(true)) Phase.InCall else it.phase,
+                            status = "通话中",
+                        )
+                    }
+                    reconnectAttempts = 0
+                    startStatsLoop()
+                }
+            }
+        }
         override fun onAddStream(stream: MediaStream) {}
         override fun onRemoveStream(stream: MediaStream) {}
         override fun onDataChannel(channel: DataChannel) {}
@@ -874,7 +945,7 @@ class CallEngine(private val appContext: Context) {
             // P1-4: placeholder swap should not need this, but if libwebrtc
             // asks (e.g. track change), re-offer instead of ignoring it.
             scope.launch {
-                if (remoteDescSet && CallSession.state.value.phase == Phase.InCall) {
+                if (remoteDescSet && isOfferer && CallSession.state.value.phase == Phase.InCall) {
                     maybeReoffer()
                 }
             }
